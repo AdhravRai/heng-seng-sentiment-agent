@@ -61,3 +61,11 @@ Validation and test rows are chronological. No future row, target close, or post
 ### Claims
 
 The system reports predictive metrics only. Profitability is not claimed without a separate, robustly evaluated trading strategy.
+
+### Milestone 2 ingestion
+
+yfinance is the initial OHLCV provider. Trading sessions come from exchange
+calendars, not calendar-day iteration. Adjusted close remains provider data and
+is not synthesized. Exa is the news provider and credentials come from
+`EXA_API_KEY`. News and market provider failures remain source-specific and never
+produce fake observations.

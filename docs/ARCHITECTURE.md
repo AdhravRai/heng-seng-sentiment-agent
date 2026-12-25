@@ -38,6 +38,33 @@ docs/
 
 Modules communicate through typed Pydantic models and simple Python interfaces. There is no microservice boundary or oversized shared framework.
 
+## Milestone 2 ingestion schemas
+
+Market observations retain:
+
+- ticker, exchange, provider symbol, source and currency
+- exchange session date and UTC-normalized session close
+- open, high, low, close, provider-adjusted close and volume
+- retrieval timestamp and provider payload hash
+
+The SQLite `market_observations` table is unique by
+`(ticker, session_date, source)`. yfinance raw payloads are retained in
+`raw_payloads`; `raw_payloads.payload_hash` prevents exact repeated payloads.
+
+News articles retain headline, canonical and original URL, UTC publication and
+collection timestamps, source, text/summary, relevance metadata and provider
+payload hash. `news_article_assets` records every ticker associated with a
+canonical article; SQLite enforces one article per canonical URL and unique
+article/ticker links.
+
+Each provider run is stored in `source_runs`, with availability, partial,
+error or not-configured status, record counts and bounded error text.
+
+Market ingestion scans the requested exchange-session window for missing dates.
+It fetches from the earliest missing session through the end date, so subsequent
+runs append new sessions, recover holes and backfill newly expanded lookback
+windows without treating weekdays as trading days.
+
 ## 3. Persistence
 
 SQLite is the initial and only database implementation. SQLAlchemy may be used for typed schema and migrations, but a repository abstraction or PostgreSQL migration layer will not be added before a real need exists.

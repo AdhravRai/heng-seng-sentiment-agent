@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from enum import Enum
 from typing import Any
 from uuid import UUID, uuid4
@@ -132,6 +132,7 @@ class NewsArticle(BaseModel):
     collected_at_utc: datetime
     source: str = Field(min_length=1, max_length=300)
     original_url: str = Field(min_length=1, max_length=2000)
+    canonical_url: str = Field(min_length=1, max_length=2000)
     article_text: str | None = Field(default=None)
     summary: str | None = Field(default=None)
     relevance_score: float = Field(default=0.0, ge=0.0, le=1.0)
@@ -156,3 +157,36 @@ class RawPayload(BaseModel):
     @classmethod
     def require_utc(cls, value: datetime) -> datetime:
         return as_utc(value)
+
+
+class MarketObservation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ticker: str = Field(min_length=1, max_length=32)
+    exchange: Exchange
+    provider_symbol: str = Field(min_length=1, max_length=32)
+    source: str = Field(default="yfinance", min_length=1, max_length=100)
+    session_date: date
+    session_close_utc: datetime
+    open: float = Field(gt=0)
+    high: float = Field(gt=0)
+    low: float = Field(gt=0)
+    close: float = Field(gt=0)
+    adjusted_close: float | None = Field(default=None, gt=0)
+    volume: int = Field(ge=0)
+    currency: str = Field(min_length=3, max_length=8)
+    retrieved_at_utc: datetime
+    provider_payload_hash: str = Field(min_length=16, max_length=128)
+
+    @field_validator("session_close_utc", "retrieved_at_utc")
+    @classmethod
+    def require_utc(cls, value: datetime) -> datetime:
+        return as_utc(value)
+
+    @model_validator(mode="after")
+    def validate_ohlcv(self) -> "MarketObservation":
+        if self.high < max(self.open, self.close):
+            raise ValueError("high must be at least open and close")
+        if self.low > min(self.open, self.close):
+            raise ValueError("low must be at most open and close")
+        return self

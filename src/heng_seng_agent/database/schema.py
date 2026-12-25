@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS news_articles (
     collected_at_utc TEXT NOT NULL,
     source TEXT NOT NULL,
     original_url TEXT NOT NULL,
+    canonical_url TEXT NOT NULL,
     article_text TEXT,
     summary TEXT,
     relevance_score REAL NOT NULL CHECK (relevance_score >= 0.0 AND relevance_score <= 1.0),
@@ -69,6 +70,41 @@ CREATE TABLE IF NOT EXISTS news_articles (
     FOREIGN KEY (ticker) REFERENCES assets(ticker)
 );
 
+CREATE TABLE IF NOT EXISTS news_article_assets (
+    article_id TEXT NOT NULL,
+    ticker TEXT NOT NULL,
+    PRIMARY KEY (article_id, ticker),
+    FOREIGN KEY (article_id) REFERENCES news_articles(article_id) ON DELETE CASCADE,
+    FOREIGN KEY (ticker) REFERENCES assets(ticker)
+);
+
 CREATE INDEX IF NOT EXISTS idx_news_articles_ticker_published
 ON news_articles(ticker, published_at_utc);
+
+CREATE INDEX IF NOT EXISTS idx_news_article_assets_ticker
+ON news_article_assets(ticker, article_id);
+
+CREATE TABLE IF NOT EXISTS market_observations (
+    observation_id TEXT PRIMARY KEY,
+    ticker TEXT NOT NULL,
+    exchange TEXT NOT NULL,
+    provider_symbol TEXT NOT NULL,
+    source TEXT NOT NULL,
+    session_date TEXT NOT NULL,
+    session_close_utc TEXT NOT NULL,
+    open REAL NOT NULL CHECK (open > 0),
+    high REAL NOT NULL CHECK (high > 0),
+    low REAL NOT NULL CHECK (low > 0),
+    close REAL NOT NULL CHECK (close > 0),
+    adjusted_close REAL CHECK (adjusted_close IS NULL OR adjusted_close > 0),
+    volume INTEGER NOT NULL CHECK (volume >= 0),
+    currency TEXT NOT NULL,
+    retrieved_at_utc TEXT NOT NULL,
+    provider_payload_hash TEXT NOT NULL,
+    UNIQUE (ticker, session_date, source),
+    FOREIGN KEY (ticker) REFERENCES assets(ticker)
+);
+
+CREATE INDEX IF NOT EXISTS idx_market_observations_ticker_date
+ON market_observations(ticker, session_date);
 """

@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     log_level: str = Field(default="INFO", pattern=r"(?i)^(DEBUG|INFO|WARNING|ERROR|CRITICAL)$")
     sqlite_db_path: Path = Field(default=Path("data/heng_seng_agent.sqlite3"))
     social_collection_window_days: int = Field(default=10, ge=1, le=90)
+    market_lookback_days: int = Field(default=365, ge=1, le=3650)
+    news_lookback_days: int = Field(default=30, ge=1, le=365)
 
     apify_api_token: SecretStr | None = None
     exa_api_key: SecretStr | None = None

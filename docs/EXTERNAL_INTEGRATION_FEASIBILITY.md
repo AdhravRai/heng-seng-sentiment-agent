@@ -97,7 +97,10 @@ Feasibility:
 - Search relevance scores, if returned, must be normalized and not interpreted as model confidence.
 - Articles without reliable publication timestamps must be excluded from historical features.
 
-Status: implementable behind credentials.
+Status: implemented behind credentials using the official `exa-py` SDK.
+The adapter uses `search_and_contents`, Pydantic domain validation, canonical URL
+de-duplication, UTC timestamps, bounded retries/backoff and caller-side timeouts.
+No live account run is claimed; unit tests use mocked SDK responses.
 
 ## Market data
 
@@ -111,6 +114,10 @@ The implementation may support another provider later. It must store:
 - close/adjusted close
 - collection time
 - provider revision status
+
+Status: implemented. Live 5-day history requests returned observations for all ten
+registered symbols in the development environment. This result is availability
+only, not a complete historical or account-quality feed verification.
 
 ## Independent source behavior
 

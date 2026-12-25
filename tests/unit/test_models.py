@@ -78,6 +78,7 @@ def test_news_article_validates_relevance_and_utc() -> None:
             collected_at_utc=datetime(2026, 1, 2, tzinfo=timezone.utc),
             source="Example News",
             original_url="https://example.com/news",
+            canonical_url="https://example.com/news",
             relevance_score=1.5,
             provider_payload_hash="0123456789abcdef",
         )
