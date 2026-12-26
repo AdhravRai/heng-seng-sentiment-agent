@@ -25,7 +25,9 @@ def initialize_database(db_path: str | Path) -> sqlite3.Connection:
         connection.executescript(f"BEGIN IMMEDIATE;\n{SCHEMA_SQL}")
         seed_assets(connection)
         _remove_social_canonical_url(connection)
+        _migrate_social_posts(connection)
         _migrate_news_articles(connection)
+        _migrate_prediction_results(connection)
         connection.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_news_articles_canonical_url "
             "ON news_articles(canonical_url)"
@@ -36,6 +38,39 @@ def initialize_database(db_path: str | Path) -> sqlite3.Connection:
         connection.close()
         raise
     return connection
+
+
+def _migrate_prediction_results(connection: sqlite3.Connection) -> None:
+    additions = {
+        "prediction_evaluations": {
+            "directional_coverage": (
+                "REAL CHECK (directional_coverage IS NULL OR "
+                "(directional_coverage >= 0.0 AND directional_coverage <= 1.0))"
+            ),
+            "selection_samples": (
+                "INTEGER NOT NULL DEFAULT 0 CHECK (selection_samples >= 0)"
+            ),
+            "selection_mae": "REAL CHECK (selection_mae IS NULL OR selection_mae >= 0.0)",
+            "selection_rmse": "REAL CHECK (selection_rmse IS NULL OR selection_rmse >= 0.0)",
+        },
+        "price_predictions": {
+            "evaluation_directional_coverage": (
+                "REAL CHECK (evaluation_directional_coverage IS NULL OR "
+                "(evaluation_directional_coverage >= 0.0 AND "
+                "evaluation_directional_coverage <= 1.0))"
+            ),
+        },
+    }
+    for table, columns_to_add in additions.items():
+        existing_columns = {
+            row["name"]
+            for row in connection.execute(f"PRAGMA table_info({table})").fetchall()
+        }
+        for column, declaration in columns_to_add.items():
+            if column not in existing_columns:
+                connection.execute(
+                    f"ALTER TABLE {table} ADD COLUMN {column} {declaration}"
+                )
 
 
 def _remove_social_canonical_url(connection: sqlite3.Connection) -> None:
@@ -87,6 +122,35 @@ def _remove_social_canonical_url(connection: sqlite3.Connection) -> None:
         """
         CREATE INDEX idx_social_posts_ticker_published
         ON social_posts(ticker, published_at_utc)
+        """
+    )
+
+
+def _migrate_social_posts(connection: sqlite3.Connection) -> None:
+    columns = {
+        row["name"]
+        for row in connection.execute("PRAGMA table_info(social_posts)").fetchall()
+    }
+    additions = {
+        "source_post_id": "TEXT",
+        "author_name": "TEXT",
+        "title": "TEXT",
+        "published_at_original": "TEXT",
+        "source_timezone": "TEXT",
+        "dislikes": "INTEGER",
+        "reactions_json": "TEXT",
+        "provider_run_id": "TEXT",
+        "source_metadata_json": "TEXT NOT NULL DEFAULT '{}'",
+    }
+    for name, declaration in additions.items():
+        if name not in columns:
+            connection.execute(
+                f"ALTER TABLE social_posts ADD COLUMN {name} {declaration}"
+            )
+    connection.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_social_posts_source_post
+        ON social_posts(source, source_post_id)
         """
     )
 

@@ -1,12 +1,20 @@
 # External Integration Feasibility
 
-This assessment is based on public Store documentation and official provider documentation reviewed before implementation. It does not verify a live paid run, actor compatibility beyond public schemas, or current account-specific access.
+This assessment is based on public Actor Store schemas and official Apify API
+documentation reviewed for Milestone 3. It does not verify a paid run, live
+dataset output, account-specific access, or current account pricing.
 
 ## Apify
 
-Official Python client: `apify-client`, Python 3.11+, sync and async clients. The token must come from `APIFY_API_TOKEN` and must never be committed.
+The implementation uses the Apify REST API through the existing `requests`
+dependency. The token is read from `APIFY_API_TOKEN`, sent in an authorization
+header, and must never be committed or logged.
 
-No paid Actor run was made. Before the first live run, an engineer must confirm current package pricing and set `maxTotalChargeUsd` or documented equivalent billing safeguards.
+No paid Actor run was made. Social CLI commands are disabled unless
+`--allow-paid-runs` is supplied. The configured combined charge cap is divided
+across the four actor runs and passed as `maxTotalChargeUsd`. Before the first
+live run, an engineer must confirm current pricing, account access, actor terms
+and permissions.
 
 ## LIHKG
 
@@ -28,7 +36,8 @@ Feasibility:
 - Proxy use and billing must be confirmed in account-specific settings.
 - Historical LIHKG data is not assured merely because a date filter exists.
 
-Status: candidate adapter, pending live schema verification and billing approval.
+Status: adapter implemented against the public schema; live output, terms and
+billing remain unverified.
 
 ## Naver Finance stock discussion board
 
@@ -48,7 +57,11 @@ Input fields publicly documented:
 }
 ```
 
-Output fields include `type`, `stockCode`, `stockName`, `market`, `postId`, `url`, `title`, `text`, `writtenAt`, `author`, `authorProfileId`, `isHolderVerified`, `views`, `likes`, `dislikes`, `postType`, `scrapedAt`, and notice fields.
+The public example includes `type`, `stockCode`, `stockName`, `market`,
+`postId`, `url`, `title`, `text`, `writtenAt`, `author`, `authorProfileId`,
+`isHolderVerified`, `views`, `likes`, `dislikes`, `postType`, `scrapedAt`, and
+notice fields. Notice rows are not posts; `source_error` and `invalid_input`
+notices make the source run partial.
 
 Feasibility:
 
@@ -58,7 +71,8 @@ Feasibility:
 - Notice rows must be distinguished from posts.
 - Community-maintained; public historical depth is not guaranteed.
 
-Status: candidate adapter, pending live schema verification and billing approval.
+Status: adapter implemented against the public schema; live output, terms and
+billing remain unverified.
 
 ## Telegram
 
@@ -82,7 +96,37 @@ Feasibility:
 - Channel selection and keyword coverage must be explicit and reviewable.
 - The keyword Actor's discovery behavior may include inferred channels rather than a curated financial channel universe.
 
-Status: candidate adapters, pending selection by live input/output verification and explicit channel configuration.
+Status: keyword-search adapter implemented for both exchanges against the public
+schema. Channel scraping is not implemented. No live output, terms, or billing
+were verified.
+
+## Implemented social-ingestion behavior and limitations
+
+The CLI invokes four independently reported Actor runs: LIHKG search, Naver stock
+boards, and one Telegram keyword search per exchange. It sends company names,
+provider tickers and company-plus-stock/share terms. Naver's `dateFrom` is
+calculated in Asia/Seoul. LIHKG's relative `dateFrom` filters thread activity;
+Telegram's `afterDate` is a date-only input. These filters are prefilters. The
+adapter applies an exact UTC publication-time cutoff to returned rows and rejects
+naive, malformed, or future timestamps.
+
+Actor runs are polled and dataset items are fetched with offset/limit pagination.
+429 responses and GET transport/server errors receive bounded retries. An actor
+start request is not retried after an ambiguous connection or server failure,
+because its first attempt may already have started a paid run. Every actor run
+has a platform-enforced maximum charge; the aggregate CLI cap is shared between
+the four runs.
+
+The selected public schemas do not document author follower counts for Naver or
+LIHKG. Telegram exposes channel details such as subscriber counts, which are not
+misrepresented as an individual author's follower count. Raw actor rows are
+preserved in SQLite, including metadata that is not mapped into common columns.
+Missing source URLs or invalid publication timestamps are not turned into
+fabricated posts.
+
+Unit verification uses mocked actor datasets and HTTP responses only. It verifies
+normalization, persistence, deduplication, pagination, retry/error policy, and
+CLI gating; it does not verify a live paid actor run or real returned dataset.
 
 ## Exa
 

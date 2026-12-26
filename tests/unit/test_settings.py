@@ -11,7 +11,10 @@ def test_settings_loads_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: P
     monkeypatch.setenv("LOG_LEVEL", "DEBUG")
     monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "test.sqlite3"))
     monkeypatch.setenv("SOCIAL_COLLECTION_WINDOW_DAYS", "14")
+    monkeypatch.setenv("SOCIAL_MAX_RESULTS_PER_QUERY", "20")
+    monkeypatch.setenv("APIFY_MAX_TOTAL_CHARGE_USD", "0.5")
     monkeypatch.setenv("APIFY_API_TOKEN", "test-token")
+    monkeypatch.setenv("FINBERT_MODEL_PATH", "local/finbert")
 
     settings = Settings(_env_file=None)
 
@@ -19,6 +22,9 @@ def test_settings_loads_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: P
     assert settings.log_level == "DEBUG"
     assert settings.sqlite_db_path == tmp_path / "test.sqlite3"
     assert settings.social_collection_window_days == 14
+    assert settings.social_max_results_per_query == 20
+    assert settings.apify_max_total_charge_usd == 0.5
+    assert settings.finbert_model_path == "local/finbert"
     assert settings.get_secret("apify_api_token") == "test-token"
     assert "test-token" not in repr(settings)
 

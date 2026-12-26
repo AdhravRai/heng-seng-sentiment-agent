@@ -15,11 +15,18 @@ dependencies = [
     "exchange-calendars>=4.11,<5",
     "exa-py>=1.16,<2",
     "requests>=2.31,<3",
+    "streamlit>=1.49,<2",
+    "plotly>=5.24,<7",
+    "scikit-learn>=1.4,<2",
 ]
 
 [project.optional-dependencies]
 test = [
     "pytest>=8.3,<9",
+]
+finbert = [
+    "torch>=2.4,<3",
+    "transformers>=4.45,<5",
 ]
 
 [tool.setuptools.packages.find]

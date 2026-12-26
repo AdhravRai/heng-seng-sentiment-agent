@@ -6,7 +6,15 @@ from datetime import datetime, timezone
 from typing import Iterable
 from uuid import UUID, uuid5, NAMESPACE_URL
 
-from heng_seng_agent.domain.models import MarketObservation, NewsArticle, RawPayload, SourceRun
+from heng_seng_agent.domain.models import (
+    DailySentimentAggregate,
+    FinancialAnalysis,
+    MarketObservation,
+    NewsArticle,
+    RawPayload,
+    SocialPost,
+    SourceRun,
+)
 
 
 def _parse_aware_datetime(value: object) -> datetime:
@@ -216,3 +224,179 @@ class IngestionRepository:
                 (stored["article_id"], article.ticker),
             )
         return inserted
+
+    def persist_social_posts(self, posts: Iterable[SocialPost]) -> int:
+        inserted = 0
+        for post in posts:
+            cursor = self.connection.execute(
+                """
+                INSERT INTO social_posts (
+                    post_id, source_post_id, ticker, asset_name, source,
+                    author_identifier, author_name, title, text,
+                    published_at_utc, published_at_original, source_timezone,
+                    collected_at_utc, likes, comments, reposts, views,
+                    follower_count, dislikes, reactions_json, original_url,
+                    provider_payload_hash, provider_run_id, source_metadata_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(post_id) DO UPDATE SET
+                    source_post_id = excluded.source_post_id,
+                    asset_name = excluded.asset_name,
+                    author_identifier = excluded.author_identifier,
+                    author_name = excluded.author_name,
+                    title = excluded.title,
+                    text = excluded.text,
+                    published_at_utc = excluded.published_at_utc,
+                    published_at_original = excluded.published_at_original,
+                    source_timezone = excluded.source_timezone,
+                    collected_at_utc = excluded.collected_at_utc,
+                    likes = excluded.likes,
+                    comments = excluded.comments,
+                    reposts = excluded.reposts,
+                    views = excluded.views,
+                    follower_count = excluded.follower_count,
+                    dislikes = excluded.dislikes,
+                    reactions_json = excluded.reactions_json,
+                    original_url = excluded.original_url,
+                    provider_payload_hash = excluded.provider_payload_hash,
+                    provider_run_id = excluded.provider_run_id,
+                    source_metadata_json = excluded.source_metadata_json
+                """,
+                (
+                    post.post_id,
+                    post.source_post_id,
+                    post.ticker,
+                    post.asset_name,
+                    post.source,
+                    post.author_identifier,
+                    post.author_name,
+                    post.title,
+                    post.text,
+                    _utc_isoformat(post.published_at_utc),
+                    post.published_at_original,
+                    post.source_timezone,
+                    _utc_isoformat(post.collected_at_utc),
+                    post.likes,
+                    post.comments,
+                    post.reposts,
+                    post.views,
+                    post.follower_count,
+                    post.dislikes,
+                    json.dumps(post.reactions, sort_keys=True, ensure_ascii=False)
+                    if post.reactions is not None
+                    else None,
+                    post.original_url,
+                    post.provider_payload_hash,
+                    post.provider_run_id,
+                    json.dumps(post.source_metadata, sort_keys=True, ensure_ascii=False),
+                ),
+            )
+            inserted += cursor.rowcount
+        return inserted
+
+    def persist_financial_analyses(
+        self,
+        analyses: Iterable[FinancialAnalysis],
+    ) -> int:
+        written = 0
+        for analysis in analyses:
+            cursor = self.connection.execute(
+                """
+                INSERT INTO financial_analyses (
+                    analysis_id, record_type, source_id, ticker, exchange, source,
+                    published_at_utc, analyzed_at_utc, input_hash, sentiment_label,
+                    sentiment_confidence, sentiment_score, direction,
+                    direction_confidence, trading_stance, stance_evidence,
+                    support_level, support_currency, support_evidence,
+                    resistance_level, resistance_currency, resistance_evidence,
+                    evidence_text, extraction_confidence, model_name
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(analysis_id) DO UPDATE SET
+                    record_type = excluded.record_type,
+                    source_id = excluded.source_id,
+                    ticker = excluded.ticker,
+                    exchange = excluded.exchange,
+                    source = excluded.source,
+                    published_at_utc = excluded.published_at_utc,
+                    analyzed_at_utc = excluded.analyzed_at_utc,
+                    input_hash = excluded.input_hash,
+                    sentiment_label = excluded.sentiment_label,
+                    sentiment_confidence = excluded.sentiment_confidence,
+                    sentiment_score = excluded.sentiment_score,
+                    direction = excluded.direction,
+                    direction_confidence = excluded.direction_confidence,
+                    trading_stance = excluded.trading_stance,
+                    stance_evidence = excluded.stance_evidence,
+                    support_level = excluded.support_level,
+                    support_currency = excluded.support_currency,
+                    support_evidence = excluded.support_evidence,
+                    resistance_level = excluded.resistance_level,
+                    resistance_currency = excluded.resistance_currency,
+                    resistance_evidence = excluded.resistance_evidence,
+                    evidence_text = excluded.evidence_text,
+                    extraction_confidence = excluded.extraction_confidence,
+                    model_name = excluded.model_name
+                """,
+                (
+                    analysis.analysis_id,
+                    analysis.record_type.value,
+                    analysis.source_id,
+                    analysis.ticker,
+                    analysis.exchange.value,
+                    analysis.source,
+                    _utc_isoformat(analysis.published_at_utc),
+                    _utc_isoformat(analysis.analyzed_at_utc),
+                    analysis.input_hash,
+                    analysis.sentiment_label.value,
+                    analysis.sentiment_confidence,
+                    analysis.sentiment_score,
+                    analysis.direction.value,
+                    analysis.direction_confidence,
+                    analysis.trading_stance.value if analysis.trading_stance else None,
+                    analysis.stance_evidence,
+                    analysis.support_level,
+                    analysis.support_currency,
+                    analysis.support_evidence,
+                    analysis.resistance_level,
+                    analysis.resistance_currency,
+                    analysis.resistance_evidence,
+                    analysis.evidence_text,
+                    analysis.extraction_confidence,
+                    analysis.model_name,
+                ),
+            )
+            written += cursor.rowcount
+        return written
+
+    def replace_daily_sentiment_aggregates(
+        self,
+        aggregates: Iterable[DailySentimentAggregate],
+    ) -> int:
+        self.connection.execute("DELETE FROM sentiment_daily_aggregates")
+        values = [
+            (
+                aggregate.ticker,
+                aggregate.exchange.value,
+                aggregate.source,
+                aggregate.analysis_date.isoformat(),
+                aggregate.record_count,
+                aggregate.sentiment_label.value,
+                aggregate.average_sentiment_score,
+                aggregate.average_confidence,
+                aggregate.total_weight,
+            )
+            for aggregate in aggregates
+        ]
+        if values:
+            self.connection.executemany(
+                """
+                INSERT INTO sentiment_daily_aggregates (
+                    ticker, exchange, source, analysis_date, record_count,
+                    sentiment_label, average_sentiment_score, average_confidence,
+                    total_weight
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                values,
+            )
+        return len(values)

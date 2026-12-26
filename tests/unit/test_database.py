@@ -26,6 +26,8 @@ def test_database_initializes_schema_and_assets(tmp_path: Path) -> None:
             "raw_payloads",
             "social_posts",
             "news_articles",
+            "financial_analyses",
+            "sentiment_daily_aggregates",
         }.issubset(tables)
     finally:
         connection.close()
@@ -142,6 +144,17 @@ def test_existing_schema_migration_preserves_posts_and_article_associations(
             for row in connection.execute("PRAGMA table_info(social_posts)")
         }
         assert "canonical_url" not in columns
+        assert {
+            "source_post_id",
+            "author_name",
+            "title",
+            "published_at_original",
+            "source_timezone",
+            "dislikes",
+            "reactions_json",
+            "provider_run_id",
+            "source_metadata_json",
+        }.issubset(columns)
         assert connection.execute("SELECT COUNT(*) FROM news_articles").fetchone()[0] == 1
         assert {
             row["ticker"]
