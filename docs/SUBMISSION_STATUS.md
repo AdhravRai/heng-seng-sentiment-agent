@@ -61,7 +61,7 @@ A direct row-count audit of the local SQLite database on 28 December
                                                      eleven runs
 
   Prediction                                     999 Persisted model evaluation rows
-  evaluations                                        
+  evaluations
 
   Source ingestion runs                           55 Recorded ingestion executions
   ----------------------------------------------------------------------------------
