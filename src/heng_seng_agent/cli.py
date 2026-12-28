@@ -274,8 +274,16 @@ def main(argv: list[str] | None = None) -> int:
                 result = _analysis_summary(
                     analyze_sentiment(
                         connection,
-                        model_path=args.model_path or settings.finbert_model_path,
+                        model_path=(
+                            args.model_path
+                            or (settings.finbert_model_path.strip() or None)
+                            if settings.finbert_model_path is not None
+                            else args.model_path
+                        ),
                         include_intelligence=args.analysis_target == "all",
+                        llm_api_key=settings.get_secret("llm_api_key"),
+                        llm_base_url=settings.llm_base_url,
+                        llm_model=settings.llm_model,
                     )
                 )
             except Exception as exc:

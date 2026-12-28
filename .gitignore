@@ -1,13 +1,26 @@
+# Local environment and credentials
 .env
 .venv/
 venv/
+
+# Python artifacts
 __pycache__/
 *.py[cod]
-.pytest_cache/
-.coverage
-htmlcov/
-data/
-mlruns/
-*.sqlite3
-*.sqlite3-journal
 *.egg-info/
+.pytest_cache/
+
+# Local databases and generated data
+*.sqlite
+*.sqlite3
+*.db
+data/
+
+# Editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+*.log
+*.bak
+*.zip

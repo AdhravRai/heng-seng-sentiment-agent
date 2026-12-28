@@ -103,16 +103,21 @@ Each provider has an independent adapter:
 - LIHKG and public Telegram keyword search for Hong Kong
 - Naver Finance discussion and public Telegram keyword search for Korea
 - Exa
-- local FinBERT inference and rule-based financial intelligence extraction
+- sentiment classification using an optional OpenAI-compatible hosted model,
+  cached local FinBERT when available, or the deterministic financial lexicon
+- rule-based financial intelligence extraction
 
 An unavailable source must record `disabled`, `not_configured`, `restricted`, `error`, or `partial` status. Source failure must not prevent market ingestion, forecasting, API startup, or report generation for available sources.
 
 Adapter implementations are selected through configuration, not by silent fallback to another source.
 
-Financial text analysis is a local service rather than an external-provider
-adapter. It uses cached FinBERT weights only when present and otherwise reports
-selection of a deterministic lexicon fallback; it never downloads weights or
-calls a hosted model endpoint.
+Financial text analysis is a separate service. When all three LLM settings are
+configured, it can call an OpenAI-compatible hosted chat-completions endpoint
+for sentiment only. A provider failure disables further hosted calls for that
+analysis run and falls back to the deterministic financial lexicon. Without LLM
+configuration, it tries cached FinBERT weights and otherwise reports selection
+of the lexicon fallback. FinBERT weights are never downloaded automatically.
+Direction, stance, support, and resistance remain rule-based extractions.
 
 Social collection uses Apify's REST API to start actor runs, poll run status and
 page through returned datasets. Paid execution requires the explicit CLI
@@ -242,9 +247,12 @@ No market row may include:
 
 ## 13. Sentiment and intelligence
 
-The local analysis service classifies positive, negative, and neutral sentiment
-with confidence and score, using cached FinBERT when locally available and a
-reported deterministic lexicon fallback otherwise. It associates text with
+The analysis service classifies positive, negative, and neutral sentiment
+with confidence and score. It uses a configured OpenAI-compatible hosted model
+when all LLM settings are present; if the provider fails, it falls back to the
+deterministic financial lexicon for the remainder of that run. Without LLM
+configuration, it uses cached FinBERT when available and otherwise reports the
+lexicon fallback. Lexicon confidence values are heuristic. It associates text with
 configured assets using boundary-aware ticker and company-name aliases; aliases
 that collide across assets are ignored.
 
@@ -256,8 +264,12 @@ provenance, and evidence. Daily aggregates are grouped by ticker, exchange,
 source, and UTC publication date; logarithmic social-engagement weights are
 capped so a single record has bounded influence.
 
-## 14. APIs and dashboard
+## 14. Dashboard and API status
 
-FastAPI and Streamlit call the same business services and database. They do not scrape or transform data directly.
+The implemented user interface is a Streamlit dashboard over the persisted SQLite
+database. It uses read-only query functions and does not trigger ingestion or
+mutate source records. A FastAPI service is not implemented in this release.
 
-The dashboard must display collection timestamps, cutoff timestamps, source status, prediction timestamp, actual close, and a clear forecast-vs-actual distinction.
+The dashboard displays source availability and freshness, exchange-wise asset
+metrics, evidence-backed intelligence, and persisted prediction/evaluation
+records when available.

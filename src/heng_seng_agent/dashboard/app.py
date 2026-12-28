@@ -137,6 +137,7 @@ def _render_freshness(snapshot: DashboardSnapshot) -> None:
         "Timestamps are the latest stored retrieval/analysis times; freshness "
         "does not imply that a source was collected on a fixed schedule."
     )
+    
     display = snapshot.freshness.rename(
         columns={
             "source": "Dataset",
@@ -226,6 +227,28 @@ def _render_predictions(snapshot: DashboardSnapshot) -> None:
         "separate final chronological holdout. Directional coverage is the "
         "fraction of non-neutral predictions."
     )
+
+    # Explain the baseline and feature sets that lack historical coverage.
+    st.info(
+        "**Persistence baseline:** carries forward the last observed "
+        "closing price. It is a benchmark, not a directional signal."
+    )
+
+    unavailable = evaluations[
+        evaluations["status"].astype(str).str.lower()
+        == "insufficient_training"
+    ]
+    if not unavailable.empty:
+        unavailable_sets = sorted(
+            unavailable["feature_set"].dropna().unique().tolist()
+        )
+        st.warning(
+            "Some feature sets could not be evaluated because they lack "
+            "sufficient historical training observations: "
+            + ", ".join(unavailable_sets)
+            + ". Recent sentiment records are not treated as historical "
+            "observations."
+        )
     st.dataframe(
         evaluations.rename(
             columns={

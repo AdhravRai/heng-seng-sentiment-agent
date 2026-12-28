@@ -1,5 +1,5 @@
 from __future__ import annotations
-
+import re
 import hashlib
 import json
 from dataclasses import dataclass
@@ -93,13 +93,42 @@ def source_jobs(
 
 
 def search_keywords(asset: Asset) -> tuple[str, ...]:
-    values = (
-        asset.name,
-        asset.provider_symbol,
-        f"{asset.name} stock",
-        f"{asset.name} shares",
+    """Build source-native search terms using English and local aliases."""
+    aliases = SOCIAL_ASSET_ALIASES.get(asset.ticker, ())
+
+    values = [asset.name, asset.provider_symbol]
+    values.extend(aliases)
+    values.extend((f"{asset.name} stock", f"{asset.name} shares"))
+
+    values.extend(
+        f"{alias} stock"
+        for alias in aliases
+        if re.fullmatch(r"[A-Za-z0-9 .&'-]+", alias)
     )
-    return tuple(dict.fromkeys(value for value in values if value.strip()))
+
+    return tuple(dict.fromkeys(
+        value.strip()
+        for value in values
+        if value and value.strip()
+    ))
+
+
+
+
+
+SOCIAL_ASSET_ALIASES: dict[str, tuple[str, ...]] = {
+    "0700.HK": ("腾讯", "騰訊", "腾讯控股", "騰訊控股"),
+    "9988.HK": ("阿里巴巴", "阿里巴巴集团", "阿里巴巴集團"),
+    "0005.HK": ("汇丰", "匯豐", "汇丰控股", "匯豐控股"),
+    "3690.HK": ("美团", "美團", "美团点评", "美團點評"),
+    "1810.HK": ("小米集团", "小米集團", "小米"),
+    "005930.KS": ("삼성전자", "Samsung Electronics"),
+    "000660.KS": ("SK하이닉스", "SK hynix"),
+    "035420.KS": ("네이버", "NAVER"),
+    "035720.KS": ("카카오", "Kakao"),
+    "005380.KS": ("현대차", "현대자동차", "Hyundai Motor"),
+}
+
 
 
 def matching_assets(
@@ -108,43 +137,70 @@ def matching_assets(
     assets: tuple[Asset, ...],
 ) -> tuple[Asset, ...]:
     if source == "naver":
-        stock_code = str(item.get("stockCode") or "")
+        stock_code = str(item.get("stockCode") or "").strip()
         return tuple(
-            asset for asset in assets if asset.discussion_code == stock_code
+            asset for asset in assets
+            if asset.discussion_code == stock_code
         )
 
-    queries: list[str] = []
-    source_query = item.get("source_query")
-    if isinstance(source_query, str):
-        queries.append(source_query)
-    matched_keywords = item.get("matched_keywords")
-    if isinstance(matched_keywords, list):
-        queries.extend(value for value in matched_keywords if isinstance(value, str))
-
-    normalized_queries = {value.strip().casefold() for value in queries}
-    matches = tuple(
-        asset
-        for asset in assets
-        if normalized_queries.intersection(
-            keyword.casefold() for keyword in search_keywords(asset)
-        )
+    text_parts = (
+        item.get("title"),
+        item.get("text"),
+        item.get("content"),
+        item.get("own_text"),
     )
-    if matches:
-        return matches
 
     searchable = " ".join(
-        str(item.get(key) or "")
-        for key in ("title", "text", "content", "own_text")
+        value for value in text_parts if isinstance(value, str)
     ).casefold()
-    return tuple(
-        asset
-        for asset in assets
-        if any(
-            keyword.casefold() in searchable
-            for keyword in search_keywords(asset)
-            if len(keyword) >= 4
-        )
+
+    searchable = re.sub(r"<[^>]+>", "", searchable)
+
+    searchable = re.sub(r"https?://\S+", " ", searchable)
+    searchable = re.sub(
+        r"\[[^\]]*(?:screenshot|image|photo)[^\]]*\]",
+        " ",
+        searchable,
+        flags=re.IGNORECASE,
     )
+    searchable = re.sub(
+        r"\b[\w.-]+\.(?:jpg|jpeg|png|gif|webp|mp4|mov|pdf)\b",
+        " ",
+        searchable,
+        flags=re.IGNORECASE,
+    )
+
+    matches = []
+
+    for asset in assets:
+        aliases = (
+            asset.name,
+            asset.provider_symbol,
+            *SOCIAL_ASSET_ALIASES.get(asset.ticker, ()),
+        )
+
+        matched = False
+
+        for alias in aliases:
+            alias = alias.casefold().strip()
+            if not alias:
+                continue
+            if re.search(r"[가-힣一-龯]", alias):
+                if alias in searchable:
+                    matched = True
+                    break
+            elif re.search(
+                rf"(?<!\w){re.escape(alias)}(?!\w)",
+                searchable,
+            ):
+                matched = True
+                break
+
+        if matched:
+            matches.append(asset)
+
+    return tuple(matches)
+
 
 
 def parse_timestamp(value: object) -> tuple[datetime, str, str]:

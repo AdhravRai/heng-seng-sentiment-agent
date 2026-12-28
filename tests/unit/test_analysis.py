@@ -106,7 +106,7 @@ def test_analysis_skips_missing_text_and_reports_partial_status(tmp_path: Path) 
         connection.close()
 
 
-def test_analysis_associates_social_text_with_mentioned_asset(tmp_path: Path) -> None:
+def test_social_analysis_preserves_ingested_ticker_association(tmp_path: Path) -> None:
     connection = initialize_database(tmp_path / "asset-association.sqlite3")
     try:
         _add_posts(
@@ -122,7 +122,7 @@ def test_analysis_associates_social_text_with_mentioned_asset(tmp_path: Path) ->
                 "SELECT ticker FROM financial_analyses WHERE source_id = 'cross-asset'"
             )
         }
-        assert tickers == {"0700.HK", "005930.KS"}
+        assert tickers == {"0700.HK"}
     finally:
         connection.close()
 

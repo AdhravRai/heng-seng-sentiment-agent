@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 import requests
-
+from heng_seng_agent.ingestion.social_normalizers import search_keywords
 from heng_seng_agent.config.assets import ASSETS
 from heng_seng_agent.database.connection import initialize_database
 from heng_seng_agent.domain.models import SourceStatus
@@ -509,3 +509,115 @@ def test_apify_read_retries_timeout_and_server_errors_but_not_run_creation() -> 
     with pytest.raises(requests.Timeout):
         client._request("POST", "https://api.apify.com/v2/actors/runs")
     assert len(ambiguous_post.calls) == 1
+
+def test_telegram_metadata_keyword_alone_does_not_assign_ticker():
+    from heng_seng_agent.ingestion.social_normalizers import matching_assets
+
+    item = {
+        "text": "Micron memory revenue increased significantly.",
+        "matched_keywords": ["Tencent", "Alibaba"],
+    }
+
+    result = matching_assets("telegram", item, ASSETS[:5])
+
+    assert result == ()
+
+
+def test_telegram_matches_actual_company_mentions():
+    from heng_seng_agent.ingestion.social_normalizers import matching_assets
+
+    item = {
+        "text": "Tencent and Alibaba announced a new AI investment.",
+        "matched_keywords": ["Tencent", "Alibaba"],
+    }
+
+    result = matching_assets("telegram", item, ASSETS[:5])
+
+    assert {asset.ticker for asset in result} == {
+        "0700.HK",
+        "9988.HK",
+    }
+
+
+def test_telegram_does_not_match_company_in_image_filename():
+    from heng_seng_agent.ingestion.social_normalizers import matching_assets
+
+    item = {
+        "text": "A screenshot was shared: tencent.mobileqqmail.jpg",
+        "matched_keywords": ["Tencent"],
+    }
+
+    assert matching_assets("telegram", item, ASSETS[:5]) == ()
+def test_telegram_ignores_html_highlighted_company_in_image_filename():
+    from heng_seng_agent.ingestion.social_normalizers import matching_assets
+
+    item = {
+        "text": (
+            "[screenshot_2026.png] "
+            "com.<mark class=\"highlight\">tencent</mark>.mqq.png"
+        ),
+        "matched_keywords": ["Tencent"],
+    }
+
+    assert matching_assets("telegram", item, ASSETS[:5]) == ()
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("腾讯发布新的AI投资计划", {"0700.HK"}),
+        ("阿里巴巴公布新的业务计划", {"9988.HK"}),
+        ("삼성전자 실적 발표", {"005930.KS"}),
+        ("SK하이닉스 투자 소식", {"000660.KS"}),
+        ("네이버 주가 분석", {"035420.KS"}),
+        ("카카오 실적 전망", {"035720.KS"}),
+        ("현대차 판매량 증가", {"005380.KS"}),
+        (
+            "Alibaba and SK하이닉스 discuss memory procurement",
+            {"9988.HK", "000660.KS"},
+        ),
+    ],
+)
+def test_telegram_matches_localized_company_names(text, expected):
+    from heng_seng_agent.ingestion.social_normalizers import matching_assets
+
+    result = matching_assets("telegram", {"text": text}, ASSETS)
+
+    assert {asset.ticker for asset in result} == expected
+
+
+def test_telegram_does_not_confuse_samsung_electronics_with_electro_mechanics():
+    from heng_seng_agent.ingestion.social_normalizers import matching_assets
+
+    item = {"text": "삼성전기가 새로운 투자 계획을 발표했다."}
+
+    result = matching_assets("telegram", item, ASSETS)
+
+    assert "005930.KS" not in {asset.ticker for asset in result}
+
+
+def test_telegram_does_not_match_metadata_only():
+    from heng_seng_agent.ingestion.social_normalizers import matching_assets
+
+    item = {
+        "text": "Micron memory revenue increased.",
+        "matched_keywords": ["Tencent", "Alibaba"],
+    }
+
+    assert matching_assets("telegram", item, ASSETS) == ()
+
+def test_social_search_keywords_include_local_language_company_aliases() -> None:
+    keywords = {
+        asset.ticker: search_keywords(asset)
+        for asset in ASSETS
+    }
+
+    assert "腾讯" in keywords["0700.HK"]
+    assert "阿里巴巴" in keywords["9988.HK"]
+    assert "삼성전자" in keywords["005930.KS"]
+    assert "SK하이닉스" in keywords["000660.KS"]
+    assert "현대자동차" in keywords["005380.KS"]
+
+    assert all(
+        asset.name in keywords[asset.ticker]
+        for asset in ASSETS
+    )

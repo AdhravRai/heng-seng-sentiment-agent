@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
 from typing import Callable, Protocol
+
+import requests
 
 from heng_seng_agent.domain.models import (
     FinancialSentimentLabel,
@@ -197,6 +200,127 @@ class LocalFinBERTClassifier:
         )
 
 
+class OpenAICompatibleSentimentClassifier:
+    """Financial sentiment classifier for OpenAI-compatible chat-completions APIs."""
+
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        base_url: str,
+        model: str,
+        timeout_seconds: float = 20.0,
+        post: Callable[..., object] = requests.post,
+    ) -> None:
+        self._api_key = api_key
+        self._endpoint = f"{base_url.rstrip('/')}/chat/completions"
+        self._model = model
+        self._timeout_seconds = timeout_seconds
+        self._post = post
+        self.model_name = f"llm:{model}"
+
+    def classify(self, text: str) -> SentimentPrediction:
+        response = self._post(
+            self._endpoint,
+            headers={
+                "Authorization": f"Bearer {self._api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": self._model,
+                "temperature": 0,
+                "max_completion_tokens": 1024,
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": (
+                            "Classify the financial sentiment expressed in the "
+                            "provided text. Return only a JSON object with "
+                            'keys "label" (positive, negative, or neutral) and '
+                            '"confidence" (number from 0 to 1). Judge the '
+                            "text itself, not general company sentiment. If "
+                            "mixed, unclear, promotional, or non-financial, "
+                            "choose neutral. Do not infer facts."
+                        ),
+                    },
+                    {"role": "user", "content": text[:6000]},
+                ],
+            },
+            timeout=self._timeout_seconds,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        try:
+            content = payload["choices"][0]["message"]["content"]
+            if isinstance(content, list):
+                content = "".join(
+                    part.get("text", "")
+                    for part in content
+                    if isinstance(part, dict)
+                )
+            if not isinstance(content, str):
+                raise TypeError("message content is not text")
+            # Tolerate a model wrapping its JSON in a Markdown code fence.
+            content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip())
+            result = json.loads(content)
+            label = FinancialSentimentLabel(str(result["label"]).casefold())
+            confidence = float(result["confidence"])
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            raise ValueError(
+                f"LLM returned an invalid sentiment response: {type(exc).__name__}: {exc}"
+            ) from exc
+
+        if not 0.0 <= confidence <= 1.0:
+            raise ValueError("LLM confidence must be between zero and one")
+        score = {
+            FinancialSentimentLabel.POSITIVE: confidence,
+            FinancialSentimentLabel.NEGATIVE: -confidence,
+            FinancialSentimentLabel.NEUTRAL: 0.0,
+        }[label]
+        return SentimentPrediction(
+            label=label,
+            confidence=confidence,
+            score=score,
+            model_name=self.model_name,
+        )
+
+
+
+class FallbackSentimentClassifier:
+    """Switch to deterministic local sentiment after the first provider failure."""
+
+    def __init__(
+        self,
+        primary: SentimentClassifier,
+        fallback: SentimentClassifier,
+    ) -> None:
+        self._primary = primary
+        self._fallback = fallback
+        self._primary_enabled = True
+        self.fallback_reason: str | None = None
+        self.fallback_detail: str | None = None
+
+    @property
+    def model_name(self) -> str:
+        return (
+            self._primary.model_name
+            if self._primary_enabled
+            else self._fallback.model_name
+        )
+
+    def classify(self, text: str) -> SentimentPrediction:
+        if self._primary_enabled:
+            try:
+                return self._primary.classify(text)
+            except Exception as exc:
+                self._primary_enabled = False
+                self.fallback_reason = type(exc).__name__
+                self.fallback_detail = str(exc)
+
+        return self._fallback.classify(text)
+
+
+
 @dataclass(frozen=True)
 class ClassifierSelection:
     classifier: SentimentClassifier
@@ -233,7 +357,30 @@ def _load_cached_finbert(model_path: str) -> LocalFinBERTClassifier:
 def select_sentiment_classifier(
     model_path: str | None = None,
     loader: Callable[[str], LocalFinBERTClassifier] = _load_cached_finbert,
+    *,
+    llm_api_key: str | None = None,
+    llm_base_url: str | None = None,
+    llm_model: str | None = None,
 ) -> ClassifierSelection:
+    if llm_api_key:
+        if not llm_base_url or not llm_model:
+            return ClassifierSelection(
+                FinancialLexiconClassifier(),
+                "LLM_API_KEY is set but LLM_BASE_URL or LLM_MODEL is missing; "
+                "using financial-lexicon-v1.",
+            )
+        return ClassifierSelection(
+            FallbackSentimentClassifier(
+                OpenAICompatibleSentimentClassifier(
+                    api_key=llm_api_key,
+                    base_url=llm_base_url,
+                    model=llm_model,
+                ),
+                FinancialLexiconClassifier(),
+            ),
+            None,
+        )
+
     requested_model = model_path or "ProsusAI/finbert"
     try:
         return ClassifierSelection(loader(requested_model), None)

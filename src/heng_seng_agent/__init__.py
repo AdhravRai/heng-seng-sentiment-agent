@@ -1,1 +1,1 @@
-"""Heng Seng Sentiment Price Prediction Agent."""
+"""Local next-session price prediction pipeline."""

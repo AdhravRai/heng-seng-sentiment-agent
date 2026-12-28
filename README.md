@@ -3,6 +3,16 @@
 This repository implements the project foundation, market/news/social ingestion,
 local financial text analysis, and a read-only exchange-wise intelligence dashboard.
 
+## Submission snapshot and known limitations
+
+The current assessment snapshot has been audited against the existing local SQLite data. The latest local audit reported 10 configured assets, 2,450 market observations, 54 social posts, 100 news articles, 173 financial analysis rows, and 128 daily sentiment aggregates. The database itself is local and is not included in this source archive.
+
+The stored social coverage is incomplete: Hong Kong records in the latest audit came from Telegram only (no LIHKG rows), while South Korea had sparse Naver and Telegram coverage. Only six of ten assets had any social records. Consequently, the `market_social` and `market_social_news` prediction feature sets did not have enough point-in-time historical overlap to train for the assets in the latest run. Do not interpret configured adapters as proof of successful live collection.
+
+The market-only feature set had approximately 202–225 usable samples per asset and a 20-observation final holdout. Its final-holdout R-squared values were negative in the latest observed run. This implementation therefore demonstrates the forecasting and chronological evaluation workflow, but does not establish predictive edge or profitability. The hosted LLM sentiment provider also failed to return a usable response in the latest observed analysis run; remaining records used the deterministic `financial-lexicon-v1` fallback, whose confidence values are heuristic.
+
+The latest user-run full test result was `183 passed, 1 deselected` (Python 3.11, 46.55 seconds). No additional API spending or actor runs were performed for this snapshot. See [docs/SUBMISSION_STATUS.md](docs/SUBMISSION_STATUS.md) for requirement coverage and [docs/FINAL_SUBMISSION_RUNBOOK.md](docs/FINAL_SUBMISSION_RUNBOOK.md) for zero-ingestion final checks.
+
 ## Requirements
 
 - Python 3.11+
@@ -103,8 +113,9 @@ applies a strict publication-time window to returned rows.
 
 ## Analyze stored financial text
 
-Analysis only reads normalized social posts and Exa articles already stored in
-SQLite; it does not call Exa, Apify, or any other paid endpoint.
+Analysis reads normalized social posts and Exa articles already stored in
+SQLite. It does not call Exa or Apify. If an OpenAI-compatible LLM is configured,
+the source text is sent to that provider for sentiment classification.
 
 ```powershell
 python -m heng_seng_agent.cli analyze sentiment
@@ -114,6 +125,20 @@ python -m heng_seng_agent.cli analyze all --db-path data/heng_seng_agent.sqlite3
 `analyze sentiment` classifies sentiment only. `analyze all` also extracts
 direction, explicit trading stance, support, and resistance evidence.
 
+An optional OpenAI-compatible sentiment provider can be configured in `.env`:
+
+```env
+LLM_API_KEY=your_provider_api_key
+LLM_BASE_URL=https://api.groq.com/openai/v1
+LLM_MODEL=openai/gpt-oss-20b
+```
+
+When all three LLM settings are present, the CLI uses that model for sentiment.
+If the provider returns an error or invalid response, it switches to the local
+financial lexicon for the remaining records in that analysis run and reports the
+fallback. The API key is never written to analysis rows or logs. Review your
+provider's data-retention terms before sending source text to it.
+
 FinBERT is optional. Install its runtime dependencies with
 `python -m pip install -e ".[finbert,test]"` and make the model weights available
 locally. `FINBERT_MODEL_PATH` defaults to `ProsusAI/finbert`; `--model-path` can
@@ -121,7 +146,7 @@ override it. Model/tokenizer loading uses local files only and never downloads
 weights. When the dependencies or cached model are unavailable, the command
 reports that it selected the deterministic `financial-lexicon-v1` fallback.
 That fallback is intentionally small and its confidence values are heuristics,
-not calibrated probabilities or a replacement for FinBERT.
+not calibrated probabilities or a replacement for FinBERT or an LLM.
 
 Ticker/company matching uses configured company names and boundary-aware ticker
 aliases. Conflicting aliases are ignored. Direction is extracted separately

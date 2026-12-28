@@ -355,6 +355,12 @@ def _prediction_for_asset(
         )
         if invalid_outputs:
             message += f" {invalid_outputs} model output(s) below -100% were rejected."
+    elif selected.model_name == "persistence":
+            message = (
+                "The zero-return persistence baseline achieved the lowest validation "
+                "MAE among eligible candidates. The forecast carries forward the last "
+                "observed close; it does not indicate a bullish or bearish signal."
+            )
 
     if predicted_return is None:
         raise ValueError(f"No return prediction was produced for {asset.ticker}")

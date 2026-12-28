@@ -1,5 +1,5 @@
 from __future__ import annotations
-
+import json
 import hashlib
 import math
 import sqlite3
@@ -30,6 +30,11 @@ from heng_seng_agent.nlp.intelligence import (
 from heng_seng_agent.nlp.sentiment import (
     SentimentClassifier,
     select_sentiment_classifier,
+)
+
+from heng_seng_agent.social_relevance import (
+    RelevanceStatus,
+    classify_social_relevance,
 )
 
 MAX_ENGAGEMENT_WEIGHT = 2.0
@@ -117,10 +122,18 @@ def analyze_sentiment(
     classifier: SentimentClassifier | None = None,
     include_intelligence: bool = True,
     clock: Callable[[], datetime] = _utc_now,
+    llm_api_key: str | None = None,
+    llm_base_url: str | None = None,
+    llm_model: str | None = None,
 ) -> AnalysisRunResult:
     fallback_notice = None
     if classifier is None:
-        selection = select_sentiment_classifier(model_path)
+        selection = select_sentiment_classifier(
+            model_path,
+            llm_api_key=llm_api_key,
+            llm_base_url=llm_base_url,
+            llm_model=llm_model,
+        )
         classifier = selection.classifier
         fallback_notice = selection.fallback_notice
 
@@ -133,13 +146,34 @@ def analyze_sentiment(
     analyses: list[FinancialAnalysis] = []
     errors: list[str] = []
     skipped_missing_text = 0
+
     for record in records:
         if not record.text.strip():
             skipped_missing_text += 1
             continue
+
         try:
+            # Validate timestamps before relevance filtering so malformed
+            # records are still reported as analysis errors.
             published_at = _parse_published_at(record.published_at)
+
+            if record.record_type == AnalysisRecordType.SOCIAL:
+                relevance = classify_social_relevance(record.text)
+
+                _persist_social_relevance(
+                    connection,
+                    record.source_id,
+                    relevance.status.value,
+                    relevance.reason,
+                )
+
+                # Only confidently irrelevant posts are excluded.
+                # Review posts remain analyzable to avoid false negatives.
+                if relevance.status == RelevanceStatus.IRRELEVANT:
+                    continue
+
             sentiment = classifier.classify(record.text)
+
             intelligence = (
                 extract_financial_intelligence(record.text)
                 if include_intelligence
@@ -149,7 +183,9 @@ def analyze_sentiment(
                     extraction_confidence=0.0,
                 )
             )
+
             tickers = _associated_tickers(record)
+
             for ticker in tickers:
                 analyses.append(
                     _build_analysis(
@@ -161,8 +197,19 @@ def analyze_sentiment(
                         intelligence=intelligence,
                     )
                 )
+
         except (ValueError, ValidationError) as exc:
-            errors.append(f"{record.record_type.value}:{record.source_id}: {exc}")
+            errors.append(
+                f"{record.record_type.value}:{record.source_id}: {exc}"
+            )
+
+
+    if getattr(classifier, "fallback_reason", None):
+        fallback_notice = (
+            "LLM provider failed during this run "
+            f"({classifier.fallback_reason}); remaining records used "
+            "financial-lexicon-v1."
+        )
 
     repository = IngestionRepository(connection)
     with connection:
@@ -189,7 +236,49 @@ def analyze_sentiment(
         fallback_notice=fallback_notice,
         errors=tuple(errors),
     )
+def _persist_social_relevance(
+    connection: sqlite3.Connection,
+    post_id: str,
+    status: str,
+    reason: str,
+) -> None:
+    row = connection.execute(
+        """
+        SELECT source_metadata_json
+        FROM social_posts
+        WHERE post_id = ?
+        """,
+        (post_id,),
+    ).fetchone()
 
+    if row is None:
+        return
+
+    try:
+        metadata = json.loads(row["source_metadata_json"] or "{}")
+    except (TypeError, ValueError):
+        metadata = {}
+
+    if not isinstance(metadata, dict):
+        metadata = {}
+
+    metadata["relevance"] = {
+        "status": status,
+        "reason": reason,
+        "classifier": "social-relevance-v1",
+    }
+
+    connection.execute(
+        """
+        UPDATE social_posts
+        SET source_metadata_json = ?
+        WHERE post_id = ?
+        """,
+        (
+            json.dumps(metadata, sort_keys=True, ensure_ascii=False),
+            post_id,
+        ),
+    )
 
 def _load_source_records(connection: sqlite3.Connection) -> list[_SourceRecord]:
     records: list[_SourceRecord] = []
@@ -284,10 +373,19 @@ def _associated_tickers(record: _SourceRecord) -> tuple[str, ...]:
         for ticker in (*record.associated_tickers, record.ticker)
         if ticker in ASSET_BY_TICKER
     }
+
+
+    if record.record_type == AnalysisRecordType.SOCIAL:
+        return tuple(
+            ticker for ticker in ASSET_BY_TICKER if ticker in tickers
+        )
+
     tickers.update(
         asset.ticker for asset in match_asset_mentions(record.text, ASSETS)
     )
-    return tuple(ticker for ticker in ASSET_BY_TICKER if ticker in tickers)
+    return tuple(
+        ticker for ticker in ASSET_BY_TICKER if ticker in tickers
+    )
 
 
 def _build_analysis(

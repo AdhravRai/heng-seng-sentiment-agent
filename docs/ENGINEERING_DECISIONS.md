@@ -90,13 +90,15 @@ list.
 
 ### Financial NLP and intelligence
 
-Milestone 4 analyzes only normalized records already stored in SQLite. The
-analysis command has no external-provider dependency and does not alter raw
-payloads or source records. FinBERT is loaded only from local files
-(`local_files_only=True`); `torch` and `transformers` are optional dependencies
-under the `finbert` extra. No model download or hosted inference is performed.
-If the runtime or model cache is unavailable, a deterministic, small financial
-lexicon classifier is selected and a fallback notice is returned to the caller.
+Milestone 4 analyzes only normalized records already stored in SQLite and does
+not alter raw payloads or source records. Sentiment classification supports an
+optional OpenAI-compatible hosted endpoint configured by `LLM_API_KEY`,
+`LLM_BASE_URL`, and `LLM_MODEL`. A provider failure disables further hosted
+requests for that run and switches remaining records to the deterministic
+financial lexicon. Without LLM configuration, cached FinBERT is loaded only from
+local files (`local_files_only=True`); `torch` and `transformers` are optional
+dependencies under the `finbert` extra. No model weights are downloaded
+automatically. If the runtime or cache is unavailable, the lexicon is selected.
 Its confidence values are heuristic and its limited vocabulary is not equivalent
 to a trained model.
 
@@ -124,8 +126,9 @@ single social record's influence. News has no engagement and therefore uses
 the baseline weight.
 
 `analyze sentiment` stores sentiment only; `analyze all` additionally extracts
-direction, stance, support, and resistance. Both are local-only and neither
-triggers data ingestion.
+direction, stance, support, and resistance. Neither command triggers data ingestion. Hosted sentiment inference is used only
+when explicitly configured; direction, stance, support, and resistance remain
+rule-based.
 
 ### Exchange-wise dashboard
 
@@ -199,8 +202,10 @@ unavailable statuses rather than emitting prices.
 ### Remaining unimplemented areas
 
 FastAPI remains outside the completed milestones. FinBERT inference requires a
-locally cached model and installed optional dependencies; the fallback remains
-suitable only for a transparent baseline, not production financial decisions.
+locally cached model and installed optional dependencies. The lexicon fallback
+is suitable only as a transparent baseline, not for production financial
+decisions. Hosted LLM sentiment is optional and depends on provider availability,
+response compatibility, credentials, and the provider's data-retention terms.
 
 ## Verification decisions
 

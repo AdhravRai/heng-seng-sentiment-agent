@@ -18,7 +18,9 @@ from heng_seng_agent.nlp.intelligence import (
     match_asset_mentions,
 )
 from heng_seng_agent.nlp.sentiment import (
+    FallbackSentimentClassifier,
     FinancialLexiconClassifier,
+    OpenAICompatibleSentimentClassifier,
     LocalFinBERTClassifier,
     _load_cached_finbert,
     select_sentiment_classifier,
@@ -260,3 +262,102 @@ def test_financial_analysis_rejects_naive_timestamps() -> None:
             extraction_confidence=0.5,
             model_name="test",
         )
+
+
+def test_openai_compatible_classifier_parses_json_response() -> None:
+    class FakeResponse:
+        def raise_for_status(self) -> None:
+            pass
+
+        def json(self):
+            return {
+                "choices": [
+                    {"message": {"content": '{"label":"positive","confidence":0.87}'}}
+                ]
+            }
+
+    calls = []
+
+    def fake_post(url, **kwargs):
+        calls.append((url, kwargs))
+        return FakeResponse()
+
+    classifier = OpenAICompatibleSentimentClassifier(
+        api_key="test-secret",
+        base_url="https://api.example.com/v1/",
+        model="test-model",
+        post=fake_post,
+    )
+    prediction = classifier.classify("Revenue increased.")
+
+    assert prediction.label == FinancialSentimentLabel.POSITIVE
+    assert prediction.confidence == 0.87
+    assert prediction.score == 0.87
+    assert prediction.model_name == "llm:test-model"
+    assert calls[0][0] == "https://api.example.com/v1/chat/completions"
+    assert calls[0][1]["headers"]["Authorization"] == "Bearer test-secret"
+
+
+def test_openai_compatible_classifier_rejects_invalid_json_response() -> None:
+    class FakeResponse:
+        def raise_for_status(self) -> None:
+            pass
+
+        def json(self):
+            return {"choices": [{"message": {"content": "not json"}}]}
+
+    classifier = OpenAICompatibleSentimentClassifier(
+        api_key="test-secret",
+        base_url="https://api.example.com/v1",
+        model="test-model",
+        post=lambda *_args, **_kwargs: FakeResponse(),
+    )
+
+    with pytest.raises(ValueError, match="invalid sentiment response"):
+        classifier.classify("Revenue increased.")
+
+
+def test_fallback_classifier_disables_provider_after_first_failure() -> None:
+    calls = []
+
+    class FailingClassifier:
+        model_name = "llm:test-model"
+
+        def classify(self, _text: str):
+            calls.append("remote")
+            raise RuntimeError("rate limited")
+
+    classifier = FallbackSentimentClassifier(
+        FailingClassifier(),
+        FinancialLexiconClassifier(),
+    )
+    first = classifier.classify("Revenue increased.")
+    second = classifier.classify("Revenue increased.")
+
+    assert first.model_name == "financial-lexicon-v1"
+    assert second.model_name == "financial-lexicon-v1"
+    assert classifier.model_name == "financial-lexicon-v1"
+    assert classifier.fallback_reason == "RuntimeError"
+    assert calls == ["remote"]
+
+
+def test_llm_configuration_selects_openai_compatible_classifier() -> None:
+    selection = select_sentiment_classifier(
+        llm_api_key="test-secret",
+        llm_base_url="https://api.example.com/v1",
+        llm_model="test-model",
+    )
+
+    assert isinstance(selection.classifier, FallbackSentimentClassifier)
+    assert selection.fallback_notice is None
+
+
+def test_incomplete_llm_configuration_uses_reported_local_fallback() -> None:
+    selection = select_sentiment_classifier(
+        llm_api_key="test-secret",
+        llm_base_url=None,
+        llm_model=None,
+    )
+
+    assert isinstance(selection.classifier, FinancialLexiconClassifier)
+    assert "LLM_BASE_URL or LLM_MODEL is missing" in selection.fallback_notice

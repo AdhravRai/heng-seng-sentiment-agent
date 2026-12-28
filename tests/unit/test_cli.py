@@ -8,7 +8,7 @@ from heng_seng_agent.analysis import AnalysisRunResult
 from heng_seng_agent.domain.models import SourceStatus
 from heng_seng_agent.ingestion.market import MarketIngestionResult
 from heng_seng_agent.ingestion.social import SocialIngestionResult
-
+from heng_seng_agent.config.settings import Settings
 
 def _market_result(
     status: SourceStatus = SourceStatus.AVAILABLE,
@@ -54,9 +54,16 @@ def _social_result(
 
 def _configure_database(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "cli.sqlite3"))
-    monkeypatch.delenv("EXA_API_KEY", raising=False)
+    monkeypatch.setenv("EXA_API_KEY", " ")
     monkeypatch.delenv("FINBERT_MODEL_PATH", raising=False)
-
+    monkeypatch.setenv("LLM_API_KEY", " ")
+    monkeypatch.setenv("LLM_BASE_URL", " ")
+    monkeypatch.setenv("LLM_MODEL", " ")
+    monkeypatch.setattr(
+        cli,
+        "Settings",
+        lambda: Settings(_env_file=None),
+    )
 
 def test_cli_market_success_and_summary(
     monkeypatch: pytest.MonkeyPatch,
@@ -178,7 +185,7 @@ def test_cli_analyze_sentiment_and_all_commands(
     _configure_database(monkeypatch, tmp_path)
     calls: list[tuple[str | None, bool]] = []
 
-    def fake_analysis(_connection, *, model_path, include_intelligence):
+    def fake_analysis(_connection, *, model_path, include_intelligence, **_kwargs):
         calls.append((model_path, include_intelligence))
         return AnalysisRunResult(
             status=SourceStatus.AVAILABLE,
@@ -409,3 +416,40 @@ def test_cli_all_reports_social_failure_without_losing_other_sources(
 def test_cli_rejects_non_positive_lookback() -> None:
     with pytest.raises(SystemExit):
         cli.build_parser().parse_args(["ingest", "market", "--lookback-days", "0"])
+
+
+
+def test_cli_analysis_passes_llm_configuration_to_pipeline(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _configure_database(monkeypatch, tmp_path)
+    monkeypatch.setenv("LLM_API_KEY", "unit-test-secret")
+    monkeypatch.setenv("LLM_BASE_URL", "https://api.groq.com/openai/v1")
+    monkeypatch.setenv("LLM_MODEL", "openai/gpt-oss-20b")
+    received: dict[str, object] = {}
+
+    def fake_analysis(_connection, **kwargs):
+        received.update(kwargs)
+        return AnalysisRunResult(
+            status=SourceStatus.AVAILABLE,
+            analysis_scope="all",
+            model_name="llm:openai/gpt-oss-20b",
+            source_records_seen=1,
+            analysis_rows_written=1,
+            skipped_missing_text=0,
+            aggregates_written=1,
+            fallback_notice=None,
+            errors=(),
+        )
+
+    monkeypatch.setattr(cli, "analyze_sentiment", fake_analysis)
+
+    assert cli.main(["analyze", "all"]) == 0
+    assert received["llm_api_key"] == "unit-test-secret"
+    assert received["llm_base_url"] == "https://api.groq.com/openai/v1"
+    assert received["llm_model"] == "openai/gpt-oss-20b"
+    assert json.loads(capsys.readouterr().out)["model_name"] == (
+        "llm:openai/gpt-oss-20b"
+    )
